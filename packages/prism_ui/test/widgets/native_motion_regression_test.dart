@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../helpers/host_scaffold.dart';
 import '../helpers/test_app.dart';
 
 const _items = [
@@ -299,7 +300,7 @@ void main() {
     final picked = <String>[];
     await tester.pumpWidget(HostApp(
       builder: policy.wrap,
-      home: Center(child: PopupAnchor(
+      home: HostScaffold(body: Center(child: PopupAnchor(
         targetBuilder: (callback) {
           open = callback;
           return const SizedBox(width: 40, height: 40);
@@ -310,7 +311,7 @@ void main() {
             PopupMenuItem(label: 'child', onPressed: () => picked.add('child')),
           ]),
         ]),
-      )),
+      ))),
     ));
     open();
     await tester.pumpAndSettle();
@@ -342,7 +343,7 @@ void main() {
     late PopupOpen open;
     await tester.pumpWidget(HostApp(
       builder: policy.wrap,
-      home: Center(child: PopupAnchor(
+      home: HostScaffold(body: Center(child: PopupAnchor(
         targetBuilder: (callback) {
           open = callback;
           return const SizedBox(width: 40, height: 40);
@@ -352,7 +353,7 @@ void main() {
             PopupMenuItem(label: 'child'),
           ]),
         ]),
-      )),
+      ))),
     ));
     open();
     await tester.pumpAndSettle();
@@ -369,6 +370,66 @@ void main() {
     await tester.tap(find.text('parent'));
     await tester.pumpAndSettle();
     expect(find.text('child'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SnapSheet: reduced during a detent spring reaches the same stop and preserves typed result', (tester) async {
+    final policy = _Policy();
+    addTearDown(policy.dispose);
+    final navigator = GlobalKey<NavigatorState>();
+    const handle = Key('sheet-probe');
+    await tester.pumpWidget(HostApp(
+      navigatorKey: navigator,
+      builder: policy.wrap,
+      home: const SizedBox.expand(),
+    ));
+    final route = SnapSheetRoute<String>(
+      detents: const [0.4, 0.8],
+      sheetBarrierColor: const Color(0x66000000),
+      barrierLabel: 'Dismiss sheet',
+      builder: (_, _) => const Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          key: handle,
+          width: 100,
+          height: 60,
+          child: ColoredBox(color: Color(0xFF123456)),
+        ),
+      ),
+    );
+    String? result;
+    navigator.currentState!.push(route).then((value) => result = value);
+    await tester.pumpAndSettle();
+    double top() => tester.getTopLeft(find.byKey(handle)).dy;
+    void wheel(double dy, int ms) => tester.sendEventToBinding(PointerScrollEvent(
+      position: tester.getCenter(find.byKey(handle)),
+      scrollDelta: Offset(0, dy),
+      timeStamp: Duration(milliseconds: ms),
+    ));
+    final low = top();
+    wheel(100, 1000);
+    await tester.pumpAndSettle();
+    final high = top();
+    expect(high, lessThan(low - 50));
+    wheel(-100, 2000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(top(), greaterThan(high));
+    expect(top(), lessThan(low));
+    policy.reduced.value = true;
+    await tester.pump();
+    await tester.pump();
+    expect(top(), closeTo(low, 1));
+    expect(tester.binding.transientCallbackCount, 0);
+    wheel(100, 3000);
+    await tester.pump();
+    await tester.pump();
+    expect(top(), closeTo(high, 1));
+    expect(tester.binding.transientCallbackCount, 0);
+    navigator.currentState!.pop('accepted');
+    await tester.pumpAndSettle();
+    expect(result, 'accepted');
+    expect(find.byKey(handle), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
