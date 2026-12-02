@@ -17,6 +17,7 @@ import 'package:prism_ui/divider.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/metrics.dart';
 import 'package:prism_ui/motion.dart';
+import 'package:prism_ui/motion_scope.dart';
 import 'package:prism_ui/press_region.dart';
 import 'package:prism_ui/press_surface.dart';
 import 'package:prism_ui/shape.dart';
@@ -1997,6 +1998,14 @@ class _PopupMenuState extends State<PopupMenu>
       ..onRelease = _releaseCarried
       ..onCancel = _cancelCarried;
     _surface = scope?.surface?..rectIn = _topCardIn;
+    if (context.disableAnimations && _unfold.isAnimating) {
+      _unfold.stop();
+      if (_folding) {
+        _finishFold();
+      } else {
+        _unfold.value = 1;
+      }
+    }
   }
 
   @override
@@ -2201,6 +2210,10 @@ class _PopupMenuState extends State<PopupMenu>
   }
 
   void _unfoldTop() {
+    if (context.disableAnimations) {
+      _unfold.value = 1;
+      return;
+    }
     // A spring stops within its tolerance; the card lands on its bounds.
     _springTo(1, _unfoldSpring).then((_) {
       if (mounted && !_folding) {
@@ -2214,19 +2227,23 @@ class _PopupMenuState extends State<PopupMenu>
       return;
     }
     setState(() => _folding = true);
-    _springTo(0, _foldSpring).then((_) {
-      if (!mounted || !_folding) {
-        return;
+    if (context.disableAnimations) {
+      _finishFold();
+      return;
+    }
+    _springTo(0, _foldSpring).then((_) => _finishFold());
+  }
+
+  void _finishFold() {
+    if (!mounted || !_folding) return;
+    setState(() {
+      _folding = false;
+      final step = _path.removeLast();
+      // The header stood on the item that opened its sub menu.
+      if (_pressed == _headerIndex) {
+        _pressed = step.index;
       }
-      setState(() {
-        _folding = false;
-        final step = _path.removeLast();
-        // The header stood on the item that opened its sub menu.
-        if (_pressed == _headerIndex) {
-          _pressed = step.index;
-        }
-        _unfold.value = 1;
-      });
+      _unfold.value = 1;
     });
   }
 
@@ -2302,7 +2319,7 @@ class _PopupMenuState extends State<PopupMenu>
     if (index == _pressed) {
       return;
     }
-    if (index != null) {
+    if (index != null && PrismMotionScope.hapticsEnabledOf(context)) {
       HapticFeedback.selectionClick();
     }
     _hold(row);
@@ -2322,7 +2339,9 @@ class _PopupMenuState extends State<PopupMenu>
         return;
       }
       onTap();
-      HapticFeedback.selectionClick();
+      if (PrismMotionScope.hapticsEnabledOf(context)) {
+        HapticFeedback.selectionClick();
+      }
       setState(() {
         _pressed = _headerIndex;
         _landed = true;

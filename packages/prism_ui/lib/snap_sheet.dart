@@ -354,6 +354,15 @@ class _SheetModel extends ChangeNotifier {
   Duration? _lastTick;
   bool _disposed = false;
   bool _openPending = false;
+  bool _reduced = false;
+
+  set reduceMotion(bool value) {
+    _reduced = value;
+    final activity = _activity;
+    if (value && activity is _Settling) {
+      _rest(activity.stop);
+    }
+  }
 
   final settling = ValueNotifier(false);
   final open = ValueNotifier(false);
@@ -766,6 +775,10 @@ class _SheetModel extends ChangeNotifier {
   }
 
   void _settleTo(int stop, double velocity) {
+    if (_reduced) {
+      _rest(stop);
+      return;
+    }
     final stops = _stops;
     final offset = _heightIn(stops) - stops[stop];
     if (offset.abs() < _settleTolerance.distance &&
@@ -870,6 +883,12 @@ class _SnapSheetState extends State<_SnapSheet>
   void initState() {
     super.initState();
     widget.route.animation!.addStatusListener(_handleRouteStatus);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _model.reduceMotion = context.disableAnimations;
   }
 
   void _handleRouteStatus(AnimationStatus status) {

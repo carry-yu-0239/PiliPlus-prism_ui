@@ -557,6 +557,7 @@ class _ElasticPressState extends State<ElasticPress>
   var _hovers = 0;
   Offset _origin = Offset.zero;
   bool _releasing = false;
+  bool _reduced = false;
 
   @override
   void initState() {
@@ -567,9 +568,16 @@ class _ElasticPressState extends State<ElasticPress>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced = context.disableAnimations;
+    _reduced = context.disableAnimations;
+    if (_reduced) {
+      _releasing = false;
+    }
     for (final spring in [_lift, _hover, _pullX, _pullY]) {
-      spring.reduceMotion = reduced;
+      // Reduced motion must remove deformation, not jump to a lifted pose.
+      if (_reduced && (spring.value != 0 || spring.target != 0)) {
+        spring.jumpTo(0);
+      }
+      spring.reduceMotion = _reduced;
     }
   }
 
@@ -585,7 +593,7 @@ class _ElasticPressState extends State<ElasticPress>
   void _swell(Offset origin) {
     _origin = origin;
     _releasing = false;
-    _lift.springTo(1, _pressSpring);
+    if (!_reduced) _lift.springTo(1, _pressSpring);
   }
 
   void _handlePointerDown(PointerDownEvent event) {
@@ -608,6 +616,7 @@ class _ElasticPressState extends State<ElasticPress>
   }
 
   void _pullToward(Offset position) {
+    if (_reduced) return;
     final box = context.findRenderObject()! as RenderBox;
     final panel = widget.panelOf?.call(box) ?? Offset.zero & box.size;
     final limit = widget.maxPull ?? panel.shortestSide * _pullLimit;
@@ -631,8 +640,11 @@ class _ElasticPressState extends State<ElasticPress>
 
   void _release() {
     _pointer = null;
+    if (_reduced) return;
     _pullX.springTo(0, _pressSpring);
     _pullY.springTo(0, _pressSpring);
+    // A press that began in reduced mode has no lift to finish on release.
+    if (_lift.target == 0) return;
     _releasing = true;
     _settle();
   }
@@ -671,7 +683,7 @@ class _ElasticPressState extends State<ElasticPress>
     }
     _hovers = math.max(0, _hovers + (entered ? 1 : -1));
     _hover.springTo(
-      widget.enabled && _hovers > 0 ? _hoverSwell : 0,
+      widget.enabled && !_reduced && _hovers > 0 ? _hoverSwell : 0,
       _settleSpring,
     );
   }
@@ -955,6 +967,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
   bool _dragging = false;
   bool _dragHapticSent = false;
   bool _dropping = false;
+  bool _reduced = false;
   VelocityTracker? _tracker;
   Offset? _cursor;
   final ValueNotifier<double?> _hoverAt = ValueNotifier(null);
@@ -1000,12 +1013,23 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced = context.disableAnimations;
+    _reduced = context.disableAnimations;
+    if (_reduced) {
+      _dropping = false;
+      _hoverAt.value = null;
+    }
     for (final spring in [
-      _lens, _lift, _hover, _hoverShow, _swell, _stretch, _jelly,
+      _lift, _hover, _hoverShow, _swell, _stretch, _jelly,
       _glow, _glowSpread, ..._parallax,
     ]) {
-      spring.reduceMotion = reduced;
+      if (_reduced && (spring.value != 0 || spring.target != 0)) {
+        spring.jumpTo(0);
+      }
+      spring.reduceMotion = _reduced;
+    }
+    _lens.reduceMotion = _reduced;
+    if (_reduced && _pressedIndex == null) {
+      _lens.springTo(_selectedIndex.toDouble(), _travelSpring);
     }
   }
 
@@ -1029,6 +1053,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
   }
 
   void _wobble() {
+    if (_reduced) return;
     final velocity = _lens.velocity;
     final braking = math.max(0.0, -_lens.acceleration * velocity.sign);
     final target =
@@ -1062,6 +1087,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
   }
 
   void _leanContent() {
+    if (_reduced) return;
     final hoverAt = _hoverAt.value;
     for (final (index, parallax) in _parallax.indexed) {
       final offset = hoverAt == null ? 0.0 : hoverAt - index;
@@ -1083,7 +1109,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
 
   // UIKit keeps the lens lifted until it has risen all the way and arrived.
   void _dropLift() {
-    if (!_dropping || _pointer != null || _lift.value < _liftSnap) {
+    if (_reduced || !_dropping || _pointer != null || _lift.value < _liftSnap) {
       return;
     }
     if ((_lens.target - _lens.value).abs() > _liftRelease) {
@@ -1137,7 +1163,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
 
   void _showHover() {
     final cursor = _cursor;
-    if (cursor == null || _pointer != null || widget.destinations.isEmpty) {
+    if (_reduced || cursor == null || _pointer != null || widget.destinations.isEmpty) {
       return;
     }
     final position = _positionAt(cursor);
@@ -1153,6 +1179,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
   }
 
   void _settleSwell(SpringDescription spring) {
+    if (_reduced) return;
     final target = _cursor == null ? 0.0 : _hoverSwell;
     if (_pointer == null && _swell.target != target) {
       _swell.springTo(target, spring);
@@ -1187,18 +1214,22 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
       ..addPosition(event.timeStamp, event.localPosition);
     _hoverShow.springTo(0, _fadeSpring);
     _hoverAt.value = null;
-    _swell.springTo(1, _pressSpring);
-    _glowAt = event.localPosition;
-    _glowSpread.jumpTo(0);
-    _glow.springTo(1, _glowInSpring);
+    if (!_reduced) {
+      _swell.springTo(1, _pressSpring);
+      _glowAt = event.localPosition;
+      _glowSpread.jumpTo(0);
+      _glow.springTo(1, _glowInSpring);
+    }
     _press(event.localPosition);
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
     if (event.pointer == _pointer) {
       _tracker?.addPosition(event.timeStamp, event.localPosition);
-      _glowAt = event.localPosition;
-      _shine();
+      if (!_reduced) {
+        _glowAt = event.localPosition;
+        _shine();
+      }
       _slide(event.localPosition);
     }
   }
@@ -1214,6 +1245,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
       _fling(tracker.getVelocity().pixelsPerSecond.dx);
     }
     _release(commit: event is PointerUpEvent);
+    if (_reduced) return;
     _glow.springTo(0, _glowOutSpring);
     _glowSpread.springTo(1, _glowOutSpring);
     _stretch.springTo(0, _pressSpring);
@@ -1234,7 +1266,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
     _dragging = false;
     _dragHapticSent = false;
     _dropping = false;
-    _lift.springTo(1, _liftSpring);
+    if (!_reduced) _lift.springTo(1, _liftSpring);
     _lens.springTo(index.toDouble(), _travelSpring);
   }
 
@@ -1251,10 +1283,12 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
     final size = context.size!;
     final overshoot =
         localPosition.dx - localPosition.dx.clamp(0.0, size.width);
-    _stretch.springTo(
-      _rubberBand(overshoot, size.shortestSide * _pullLimit),
-      _trackSpring,
-    );
+    if (!_reduced) {
+      _stretch.springTo(
+        _rubberBand(overshoot, size.shortestSide * _pullLimit),
+        _trackSpring,
+      );
+    }
     final position = _positionAt(localPosition);
     _lens.springTo(position, _followSpring);
     final index = _indexAt(position);
@@ -1303,7 +1337,7 @@ class _FloatingNavigationBarState extends State<FloatingNavigationBar>
     final wasDragging = _dragging;
     _pressedIndex = null;
     _dragging = false;
-    _dropping = true;
+    _dropping = !_reduced && _lift.target != 0;
     _lens.springTo((commit ? index : _selectedIndex).toDouble(), _travelSpring);
     _dropLift();
     // Dragging back to the selected destination is not a deliberate reselect.
